@@ -61,10 +61,43 @@ class GhostVoice{
 }
 const $=id=>document.getElementById(id);
 const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,100);
-const ren=new THREE.WebGLRenderer();ren.setPixelRatio(Math.min(devicePixelRatio,1.5));ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
+const ren=new THREE.WebGLRenderer();ren.setPixelRatio(Math.min(devicePixelRatio,1.5));
+ren.shadowMap.enabled=true;ren.shadowMap.type=THREE.PCFSoftShadowMap;ren.toneMapping=THREE.ACESFilmicToneMapping;ren.toneMappingExposure=1.25;ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
 onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);};
 const amb=new THREE.AmbientLight(0x8899cc,0.25),torch=new THREE.SpotLight(0xfff0cc,60,22,0.5,0.5,1.2);
-torch.position.set(0,0,0);torch.target.position.set(0,0,-1);cam.add(torch,torch.target);scene.add(cam,amb);
+torch.position.set(0,0,0);torch.target.position.set(0,0,-1);cam.add(torch,torch.target);scene.add(cam,amb,new THREE.HemisphereLight(0x6f86b8,0x2a1c14,0.35));
+torch.castShadow=true;torch.shadow.mapSize.set(512,512);torch.shadow.bias=-0.002;
+// textures are painted in code, so there are no image files to upload
+function tex(brick,repeat=1){
+ const k=document.createElement('canvas');k.width=k.height=256;const x=k.getContext('2d');
+ x.fillStyle='#777';x.fillRect(0,0,256,256);
+ const h=brick?32:64,w=64;
+ for(let j=0;j<256/h;j++)for(let i=-1;i<5;i++){const s=170+Math.random()*70|0;x.fillStyle=`rgb(${s},${s},${s})`;x.fillRect(i*w+(brick&&j%2?32:0)+2,j*h+2,w-4,h-4);}
+ for(let i=0;i<2500;i++){x.fillStyle=`rgba(0,0,0,${Math.random()*0.35})`;x.fillRect(Math.random()*256,Math.random()*256,3,3);}
+ const t=new THREE.CanvasTexture(k);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(repeat,repeat);t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+const brickTex=tex(true),tileTex=tex(false);
+function part(g,geo,color,x,y,z,parent=g,extra={}){const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,roughness:0.75,...extra}));m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m;}
+function human(shirt,skin=0xc99270,eye=0x111111){
+ const g=new THREE.Group(),cap=(r,l)=>new THREE.CapsuleGeometry(r,l,4,10),ball=r=>new THREE.SphereGeometry(r,14,12);
+ part(g,cap(0.27,0.45),shirt,0,1.12,0);part(g,ball(0.22),skin,0,1.72,0);
+ part(g,new THREE.SphereGeometry(0.235,14,8,0,7,0,1.4),0x2b1d14,0,1.74,0);
+ part(g,new THREE.BoxGeometry(0.36,0.45,0.2),0x3d4a32,0,1.15,0.32);
+ for(const s of [-1,1])part(g,ball(0.035),eye,s*0.08,1.75,-0.205,g,{emissive:eye});
+ g.limbs=[[-0.37,1.42,1,shirt],[0.37,1.42,-1,shirt],[-0.14,0.75,-1,0x2f3440],[0.14,0.75,1,0x2f3440]].map(([x,y,dir,col])=>{
+  const p=new THREE.Group();p.position.set(x,y,0);g.add(p);part(g,cap(col===shirt?0.085:0.11,0.5),col,0,-0.34,0,p);p.dir=dir;return p;});
+ return g;
+}
+function spirit(kind){
+ if(kind==='hunter'){const g=human(0x6e1f18,0x9a7a62,0xffaa00);part(g,new THREE.ConeGeometry(0.38,0.28,16),0x1c1410,0,1.98,0);return g;}
+ if(kind==='mimic')return human(0x39c5bb,0xc99270,0x33ff55);
+ const g=new THREE.Group(),dark=kind==='shadow',col=dark?0x07050b:0xcfd8ff,eye=dark?0xff2222:0x223366;
+ const look=dark?{}:{transparent:true,opacity:0.65,emissive:0x334466};
+ part(g,new THREE.ConeGeometry(0.55,1.7,16,1,true),col,0,1,0,g,{...look,side:THREE.DoubleSide});
+ part(g,new THREE.SphereGeometry(0.3,16,12),col,0,1.95,0,g,look);
+ for(const s of [-1,1])part(g,new THREE.SphereGeometry(0.055,8,8),eye,s*0.11,2,-0.27,g,{emissive:eye,emissiveIntensity:3});
+ return g;
+}
 let ws,voice,myId,lvl,snap,me,players=new Map(),world=new THREE.Group(),dyn=new Map(),known=new Set();
 let pos={x:3,z:3},yaw=0,pitch=0,light=true,battery=100,stamina=100,shake=0,keys={},joy={x:0,y:0};
 scene.add(world);
@@ -86,9 +119,9 @@ function build(){
  world.clear();dyn.clear();
  const wall=[0x6b4a3a,0x7d9490,0x4d7a5a,0x5a4f63,0x3d5a73,0x6e2f45][lvl.biome],W=lvl.map.length*3;
  scene.fog=new THREE.FogExp2(0x05070d,lvl.fog);scene.background=scene.fog.color;
- box(W,0.1,W,0x2a2622,W/2,-0.05,W/2);
+ const floor=box(W,0.1,W,0x6a5b4c,W/2,-0.05,W/2);tileTex.repeat.set(W/3,W/3);floor.material.map=tileTex;floor.receiveShadow=true;
  const cells=lvl.map.flatMap((r,z)=>r.flatMap((v,x)=>v?[[x,z]]:[])),walls=new THREE.InstancedMesh(new THREE.BoxGeometry(3,3.2,3),mat(wall),cells.length),mx=new THREE.Matrix4();
- cells.forEach(([x,z],i)=>walls.setMatrixAt(i,mx.makeTranslation(x*3,1.6,z*3)));walls.frustumCulled=false;world.add(walls);
+ cells.forEach(([x,z],i)=>walls.setMatrixAt(i,mx.makeTranslation(x*3,1.6,z*3)));walls.frustumCulled=false;walls.material.map=brickTex;walls.castShadow=walls.receiveShadow=true;world.add(walls);
  lvl.lockers.forEach(l=>box(0.9,2,0.6,0x44515c,l.x,1,l.z));
  box(2,3,0.3,0xc8963e,lvl.exit.x,1.5,lvl.exit.z);
 }
@@ -123,12 +156,14 @@ function body(c){const g=new THREE.Group();box(0.7,1,0.45,c,0,0.8,0,g);box(0.5,0
 function draw(){
  dyn.forEach(o=>o.seen=false);
  for(const p of snap.players)if(p.id!==myId&&p.alive&&!p.hidden){
-  const o=item('p'+p.id,()=>body(COLORS[p.role]));
-  if(o.hp>p.hp)o.wob=1.5;o.hp=p.hp;o.position.set(p.x,0,p.z);o.rotation.y=p.yaw;
+  const o=item('p'+p.id,()=>human(COLORS[p.role]));
+  if(o.hp>p.hp)o.wob=1.5;o.hp=p.hp;if(!o.to)o.position.set(p.x,0,p.z);o.to=new THREE.Vector3(p.x,0,p.z);o.rotation.y=p.yaw;
  }
  for(const e of snap.enemies){
-  const o=item('e'+e.id,()=>box(0.8,2,0.8,{sound:0xddddff,mimic:0x88ff88,hunter:0xaa3322,shadow:0x17121f}[e.kind],0,1,0));
-  o.position.set(e.x,1,e.z);
+  const o=item('e'+e.id,()=>spirit(e.kind));
+  if(!o.to)o.position.set(e.x,0,e.z);
+  else if(Math.hypot(e.x-o.to.x,e.z-o.to.z)>0.02)o.rotation.y=Math.atan2(o.to.x-e.x,o.to.z-e.z);
+  o.to=new THREE.Vector3(e.x,0,e.z);
  }
  for(const d of snap.drops)item('d'+d.id,()=>box(0.5,0.3,0.5,0xffdd33,d.x,0.2,d.z));
  for(const t of snap.traps)item('t'+t.x+t.z,()=>box(0.8,0.05,0.8,0x883322,t.x,0.05,t.z));
@@ -182,6 +217,10 @@ ren.setAnimationLoop(now=>{
  const host=!me.alive&&players.get(me.spectating);
  cam.position.set(host?host.x:pos.x,me.hidden?1:1.6-Math.min(1,shake)*0.5,host?host.z:pos.z);
  cam.rotation.set(pitch,yaw,Math.sin(now/70)*shake*0.2,'YXZ');
+ dyn.forEach(o=>{if(o.to){
+  const gap=Math.hypot(o.to.x-o.position.x,o.to.z-o.position.z);o.position.lerp(o.to,1-Math.exp(-12*dt));
+  o.limbs?.forEach(l=>l.rotation.x=gap>0.04?Math.sin(now/110)*0.7*l.dir:l.rotation.x*0.8);
+ }});
  dyn.forEach(o=>{if(o.wob>0){o.wob-=dt;o.rotation.z=Math.sin(now/60)*o.wob*0.6;}});
  if((tick+=dt)>0.1){tick=0;
   send({type:'state',x:pos.x,z:pos.z,yaw,sprint,light:light&&battery>0,mic:voice.level});
